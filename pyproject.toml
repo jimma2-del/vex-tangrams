@@ -11,7 +11,7 @@ dependencies = [
   "websockets==17.1",
   "opencv-python==5.0.0.93",
   "pupil_apriltags==1.0.4.post11",
-  "pygame=2.6.1"
+  "pygame"
 ]
 authors = [
   {name = "Jim Ma", email = "jim.majk350@gmail.com"}

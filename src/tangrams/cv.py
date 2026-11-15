@@ -20,10 +20,10 @@ import cv2
 from pupil_apriltags import Detector
 
 def main(
-    SOURCE = 0, # camera device
+    SOURCE = 1, # camera device
     TAG_SIZE = 0.035, # in meters
     CAMERA_PARAMS = (992.00309549, 992.87050637, 620.77175804, 369.88717748), # fx, fy, cx, cy
-    CAMERA_CAPTURE_PX = (1280, 720)
+    CAMERA_CAPTURE_PX = (4096, 2160), #(1280, 720)
 ):
     detector = Detector(
         families='tag36h11',
@@ -35,12 +35,10 @@ def main(
         debug=0
     )
 
-    cap = cv2.VideoCapture(SOURCE)
+    cap = cv2.VideoCapture(SOURCE, cv2.CAP_DSHOW)
     if cap is None or not cap.isOpened():
         print(f"Failed to open source: {SOURCE}")
         return
-
-    cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)  # Using DirectShow backend can help on Windows
 
     # Set your target resolution (e.g., 1920x1080)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAMERA_CAPTURE_PX[0])
@@ -70,7 +68,8 @@ def main(
             print(f"Translation (X, Y, Z): {detection.pose_t[:, 0]}")
 
         # read current Canny / area parameters
-        cv2.imshow("AprilTag + Tangram Detector", gray)
+        # cv2.imshow("AprilTag + Tangram Detector", gray)
+        cv2.imshow("AprilTag + Tangram Detector", cv2.resize(gray, None, fx=0.25, fy=0.25))
         key = cv2.waitKey(1) & 0xFF
         if key == 27:
             break
