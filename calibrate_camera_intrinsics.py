@@ -49,7 +49,7 @@ for fname in images:
         # Draw and display the corners
         img = cv2.drawChessboardCorners(img, CHECKERBOARD, corners2, ret)
      
-    cv2.imshow('img',img)
+    cv2.imshow('img', cv2.resize(img, None, fx=0.25, fy=0.25))
     cv2.waitKey(0)
  
 cv2.destroyAllWindows()

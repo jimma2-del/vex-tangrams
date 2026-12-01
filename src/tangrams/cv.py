@@ -16,14 +16,16 @@ Usage examples:
   python apriltag_canny.py --source 0 --tag-size 0.05 --fx 600 --fy 600 --cx 320 --cy 240
 """
 
+import numpy as np
+
 import cv2
 from pupil_apriltags import Detector
 
 def main(
     SOURCE = 1, # camera device
-    TAG_SIZE = 0.035, # in meters
-    CAMERA_PARAMS = (992.00309549, 992.87050637, 620.77175804, 369.88717748), # fx, fy, cx, cy
-    CAMERA_CAPTURE_PX = (4096, 2160), #(1280, 720)
+    TAG_SIZE = 0.149, # in meters
+    CAMERA_PARAMS = (2.40008860e+03, 2.37623537e+03, 1.66720526e+03, 9.69274400e+02), # fx, fy, cx, cy
+    CAMERA_CAPTURE_PX = (3840, 2160), #(1280, 720)
 ):
     detector = Detector(
         families='tag36h11',
@@ -57,15 +59,17 @@ def main(
             break
 
         darker = frame
-        #darker = cv2.convertScaleAbs(frame, alpha=0.3, beta=0)
+        darker = cv2.convertScaleAbs(frame, alpha=2, beta=-100)
         gray = cv2.cvtColor(darker, cv2.COLOR_BGR2GRAY)
 
-        detections = detector.detect(gray,
-            estimate_tag_pose=True, camera_params=CAMERA_PARAMS, tag_size=TAG_SIZE)
+        detections = detector.detect(gray, estimate_tag_pose=True, camera_params=CAMERA_PARAMS, tag_size=TAG_SIZE)
+        # detections = detector.detect(gray)
 
         for detection in detections:
             if detection.tag_id != 0: continue
-            print(f"Translation (X, Y, Z): {detection.pose_t[:, 0]}")
+            # print(f"Translation (X, Y, Z): {detection.pose_t[:, 0]}")
+            # print(detection.pose_R.T @ detection.pose_t[:, 0])
+            # print(detection.pose_R.T)
 
         # read current Canny / area parameters
         # cv2.imshow("AprilTag + Tangram Detector", gray)
