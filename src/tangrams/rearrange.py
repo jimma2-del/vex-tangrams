@@ -3,12 +3,13 @@ from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy import ndimage
 
 import jax
 import jax.numpy as jnp
 
 from tangrams.sim import Sim, State, Action
-from tangrams.sim.polygon import polygon_out_of_bounds, get_polygon_edges
+from tangrams.sim.polygon import polygon_out_of_bounds, get_polygon_edges, convex_polygon_within
 from tangrams.movement import MovementPlanner, Plan
 from tangrams.tangram import Tangram, SYMMETRY, INTERCHANGEABLE
 
@@ -20,7 +21,8 @@ from tangrams.tangram import Tangram, SYMMETRY, INTERCHANGEABLE
 #       if the TARGET were spread out (so it has a clear straight line in to its slot), already at its target angle.
 #       The middle of the board is empty during this phase, so there's room to turn.
 #       Each route comes from a grid search with every other piece held still: drive to a spot where the piece can
-#       turn freely, rotate there, then drive to the staging spot.
+#       turn freely, rotate there, then drive to the staging spot. If there's no such spot, a slower search lets it
+#       turn a little at a time at different spots (and either way round).
 #       If every remaining staging spot is taken by a piece that hasn't moved yet, one of those pieces first moves
 #       aside to the nearest spot that isn't anyone's staging spot.
 #   3. ASSEMBLE: `MovementPlanner.plan_return` into the target, INNERMOST ring first.
@@ -48,6 +50,7 @@ class Rearranger:
         gap: float = 1.03, # final layout = target scaled up by this, so touching pieces end up slightly apart
         res: float = 0.05, # grid spacing (units) for route search
         rot_stride: int = 4, # only every `rot_stride`-th grid point is considered as a place to rotate
+        turn_step: float = np.deg2rad(15), # angle between layers in the turn-a-little-at-a-time search
         wall_margin: float = 0.02, # routes keep this far from the bounds
         clearance: float = 0.05, # routes keep this far from other pieces (covers small tracking errors)
         pos_tol: float = 0.01,
@@ -61,6 +64,7 @@ class Rearranger:
         self.clearance = clearance
         self.gap = gap
         self.res, self.rot_stride, self.wall_margin = res, rot_stride, wall_margin
+        self.turn_step = turn_step
         self.pos_tol, self.ang_tol, self.vel_tol, self.kp = pos_tol, ang_tol, vel_tol, kp
         self.max_ctrl_steps = max_ctrl_steps
 
@@ -94,6 +98,7 @@ class Rearranger:
             for i in unstaged:
                 path = self.plan_path(state, i, staging[i], res.final_ang[i])
                 if path is not None:
+                    res.final_ang[i] = path[-1][1] # may be a symmetric equivalent of the one asked for
                     unstaged.remove(i)
                     res.phases.append(Phase("STAGE", len(res.states) - 1, piece=i))
                     break
@@ -144,9 +149,15 @@ class Rearranger:
     ### ROUTE SEARCH ###
 
     def plan_path(self, state: State, i: int, goal: np.ndarray, goal_ang: float) -> list[tuple[np.ndarray, float]] | None:
-        """Route for piece `i` from where it is to (`goal`, `goal_ang`) with every other piece held still, as
-            waypoints (pos, ang); consecutive waypoints differ in position OR angle, never both.
+        """Route for piece `i` from where it is to (`goal`, `goal_ang` or a symmetric equivalent) with every other piece
+            held still, as waypoints (pos, ang); consecutive waypoints differ in position OR angle, never both.
         Returns None if there's no route."""
+        if not self._segment_free(state, i, goal, goal, goal_ang): # spot taken: no route helps (common while staging)
+            return None
+        return self._plan_turn_once(state, i, goal, goal_ang) or self._plan_turn_in_steps(state, i, goal, goal_ang)
+
+    def _plan_turn_once(self, state: State, i: int, goal: np.ndarray, goal_ang: float):
+        """Fast case: drive to one spot where the piece can make the whole turn, turn, drive to the goal."""
         start, start_ang = np.asarray(state.pos[i]), float(state.ang[i])
         pts = self._grid(goal) # anchored so the goal is exactly a grid point
         goal_cell = tuple(np.round((goal - pts[0, 0]) / self.res).astype(int))
@@ -197,6 +208,102 @@ class Rearranger:
             path.append((path[-1][0], goal_ang))
         path += [(p, goal_ang) for p in self._shortcut(state, i, to_goal, goal_ang)[1:]]
         return path
+
+    def _plan_turn_in_steps(self, state: State, i: int, goal: np.ndarray, goal_ang: float):
+        """Slower case: the piece may turn a little at a time (`turn_step`), at different spots, either way round, to
+            any angle equivalent to `goal_ang`.
+        The angles from start - 180 deg to start + 180 deg (in `turn_step`s, plus the goal angles) are layers. In each
+            layer the free grid cells split into connected regions; two regions in neighboring layers connect where the
+            piece can turn between the two angles in place. A search over regions finds the sequence of layers to go
+            through, then a grid search inside each region gives the driving parts."""
+        start, start_ang = np.asarray(state.pos[i]), float(state.ang[i])
+        sym = SYMMETRY[i]
+        pts = self._grid(goal)
+        goal_cell = tuple(np.round((goal - pts[0, 0]) / self.res).astype(int))
+
+        # layer angles: steps either way from the start, plus every goal equivalent within half a turn
+        half = min(np.pi, sym / 2 + self.turn_step) if sym < 2 * np.pi else np.pi
+        goals = start_ang + _wrap(goal_ang - start_ang, sym) + sym * np.arange(-4, 5)
+        goals = goals[np.abs(goals - start_ang) <= np.pi + 1e-9]
+        steps = start_ang + self.turn_step * np.arange(-int(half // self.turn_step), int(half // self.turn_step) + 1)
+        angs = np.unique(np.round(np.concatenate((steps, goals)), 9))
+        k_start = int(np.argmin(np.abs(angs - start_ang)))
+        k_goals = {int(np.argmin(np.abs(angs - g))) for g in goals}
+
+        free = [self._free_grid(state, i, pts, a) for a in angs]
+        labels = [ndimage.label(f)[0] for f in free] # 4-connected regions = what the grid moves can reach
+
+        start_cell = self._enter_grid(state, i, start, start_ang, pts, free[k_start])
+        if start_cell is None:
+            return None
+        goal_nodes = {(k, labels[k][goal_cell]) for k in k_goals if free[k][goal_cell]}
+        if not goal_nodes:
+            return None
+
+        # turning between neighboring layers in place: (k, region) <-> (k + 1, region), via some cell
+        s = self.rot_stride
+        links = {} # (k, region_k, region_k+1) -> cell
+        for k in range(len(angs) - 1):
+            ok = free[k][::s, ::s] & free[k + 1][::s, ::s]
+            step = self.res / self.r_max[i]
+            for a in np.linspace(angs[k], angs[k + 1], int(np.ceil((angs[k + 1] - angs[k]) / step)) + 1)[1:-1]:
+                if not ok.any():
+                    break
+                ok &= self._free_grid(state, i, pts[::s, ::s], a)
+            for cx, cy in zip(*np.nonzero(ok)):
+                cell = (cx * s, cy * s)
+                links.setdefault((k, labels[k][cell], labels[k + 1][cell]), cell)
+
+        graph = {}
+        for (k, a, b), cell in links.items():
+            graph.setdefault((k, a), []).append(((k + 1, b), cell))
+            graph.setdefault((k + 1, b), []).append(((k, a), cell))
+
+        # fewest region changes from the start region to a goal region
+        node = (k_start, labels[k_start][start_cell])
+        prev, queue = {node: None}, deque([node])
+        while queue and not goal_nodes & prev.keys():
+            n = queue.popleft()
+            for m, cell in graph.get(n, []):
+                if m not in prev:
+                    prev[m] = (n, cell)
+                    queue.append(m)
+        reached = goal_nodes & prev.keys()
+        if not reached:
+            return None
+
+        # regions to pass through, and the cell where it turns from each one into the next
+        n = next(iter(reached))
+        nodes, turns = [n], []
+        while prev[n] is not None:
+            n, cell = prev[n]
+            nodes.append(n)
+            turns.append(cell)
+        nodes.reverse()
+        turns.reverse()
+
+        # drive inside each region to its turn cell (the goal in the last one), turning between them
+        path = [(start, start_ang)]
+        cell = start_cell
+        for (k, _), (k_next, _), target in zip(nodes, nodes[1:] + [(None, None)], turns + [goal_cell]):
+            route = [pts[c] for c in _descend(_bfs(labels[k] == labels[k][cell], cell), target)[::-1]]
+            if k_next is None:
+                route[-1] = goal
+            path += [(p, angs[k]) for p in self._shortcut(state, i, [path[-1][0]] + route, angs[k])[1:]]
+            if k_next is not None:
+                path.append((path[-1][0], angs[k_next]))
+            cell = target
+        return _merge_turns(path)
+
+    def _enter_grid(self, state: State, i: int, start: np.ndarray, ang: float, pts: np.ndarray, free: np.ndarray):
+        """Nearest of the 4 grid points around `start` that's free and reachable in a straight line, or None."""
+        base = np.floor((start - pts[0, 0]) / self.res).astype(int)
+        for d in sorted(itertools.product((0, 1), repeat=2), key=lambda d: np.linalg.norm(pts[tuple(base + d)] - start)):
+            cell = tuple(base + d)
+            if all(0 <= c < n for c, n in zip(cell, free.shape)) and free[cell] \
+                    and self._segment_free(state, i, start, pts[cell], ang):
+                return cell
+        return None
 
     def plan_aside(self, state: State, i: int, staging: np.ndarray, staging_ang: np.ndarray, unstaged: list[int]):
         """Route for piece `i` (without turning) to the nearest reachable spot that doesn't overlap the staging spot of
@@ -262,7 +369,7 @@ class Rearranger:
 
         def free(p):
             edges = get_polygon_edges(shape_i, ang, p)
-            colls = jax.vmap(_within, in_axes=(None, 0, None))(edges, others, self.clearance)
+            colls = jax.vmap(convex_polygon_within, in_axes=(None, 0, None))(edges, others, self.clearance)
             return ~(jnp.any(colls & not_self) | polygon_out_of_bounds(p, ang, shape_i, bounds))
         return jax.vmap(free)(points)
 
@@ -334,18 +441,18 @@ def _descend(dist: np.ndarray, cell: tuple[int, int]) -> list[tuple[int, int]]:
             if _can_move(free, c, d) and dist[c[0] + d[0], c[1] + d[1]] == dist[c] - 1))
     return path
 
-def _within(edges1: jax.Array, edges2: jax.Array, margin: float) -> jax.Array:
-    """True if two convex polygons overlap or are closer than `margin` along some edge normal
-        (`convex_polygon_intersect` with unit-length axes and a margin)."""
-    start1, end1 = edges1
-    start2, end2 = edges2
-    edges = jnp.concatenate((end1 - start1, end2 - start2))
-    axes = jnp.stack((-edges[:, 1], edges[:, 0]), axis=-1)
-    axes /= jnp.linalg.norm(axes, axis=-1, keepdims=True) + 1e-12 # padding edges have length 0 and never separate
-
-    p1, p2 = start1 @ axes.T, start2 @ axes.T
-    separated = (jnp.max(p1, axis=0) + margin <= jnp.min(p2, axis=0)) | (jnp.max(p2, axis=0) + margin <= jnp.min(p1, axis=0))
-    return ~separated.any()
+def _merge_turns(path: list[tuple[np.ndarray, float]]) -> list[tuple[np.ndarray, float]]:
+    """Joins back-to-back turns at the same spot into one turn, and drops waypoints that don't change anything."""
+    out = [path[0]]
+    for pos, ang in path[1:]:
+        same_pos = np.allclose(pos, out[-1][0])
+        if same_pos and np.isclose(ang, out[-1][1]):
+            continue
+        if same_pos and len(out) > 1 and np.allclose(out[-2][0], pos): # previous step was also a turn here
+            out[-1] = (pos, ang)
+        else:
+            out.append((pos, ang))
+    return out
 
 def _wrap(x: np.ndarray, period: np.ndarray) -> np.ndarray:
     """`x` shifted by a multiple of `period` into [-period/2, period/2)."""

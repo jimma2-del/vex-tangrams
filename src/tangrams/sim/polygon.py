@@ -66,6 +66,19 @@ def convex_polygon_intersect(polygon_edges1: jax.Array, polygon_edges2: jax.Arra
     # intersect only if no separating axis exists
     return ~separated.any()
 
+def convex_polygon_within(edges1: jax.Array, edges2: jax.Array, margin: float) -> jax.Array:
+    """True if two convex polygons overlap or are closer than `margin` along some edge normal
+        (`convex_polygon_intersect` with unit-length axes and a margin)."""
+    start1, end1 = edges1
+    start2, end2 = edges2
+    edges = jnp.concatenate((end1 - start1, end2 - start2))
+    axes = jnp.stack((-edges[:, 1], edges[:, 0]), axis=-1)
+    axes /= jnp.linalg.norm(axes, axis=-1, keepdims=True) + 1e-12 # padding edges have length 0 and never separate
+
+    p1, p2 = start1 @ axes.T, start2 @ axes.T
+    separated = (jnp.max(p1, axis=0) + margin <= jnp.min(p2, axis=0)) | (jnp.max(p2, axis=0) + margin <= jnp.min(p1, axis=0))
+    return ~separated.any()
+
 def point_in_convex_polygon(point: ArrayLike, polygon_edges: jax.Array) -> jax.Array:
     start_vertices, end_vertices = polygon_edges
 
