@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tangram Designer</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <h1>Tangram Designer</h1>
+        <p>Build a target tangram, then watch the sim rearrange the pieces into it.</p>
+    </header>
+
+    <main>
+        <section class="panel">
+            <div class="panel-head">
+                <h2>1. Design the target</h2>
+                <div class="row">
+                    <label for="preset">Pattern</label>
+                    <select id="preset"><option value="">Choose a pattern…</option></select>
+                    <button id="scatter" type="button">Scatter pieces</button>
+                </div>
+            </div>
+            <div class="row">
+                <button id="savePattern" type="button" title="Save the current design to the pattern list">Save as pattern…</button>
+                <button id="deletePattern" type="button" disabled title="Delete the selected saved pattern">Delete pattern</button>
+                <span id="patternStatus" class="status"></span>
+            </div>
+            <canvas id="design"></canvas>
+            <div class="row">
+                <button id="rotLeft" type="button" title="Rotate the selected piece counterclockwise (Q)">⟲ Rotate left</button>
+                <button id="rotRight" type="button" title="Rotate the selected piece clockwise (E)">Rotate right ⟳</button>
+            </div>
+            <div class="angle-control">
+                <label class="field">Rotate by <input id="rotAmount" type="number" value="45" min="1" max="180" step="any"
+                    title="How far each rotate turns the piece">°</label>
+                <input id="rotSlider" type="range" min="1" max="180" step="1" value="45"
+                    title="How far each rotate turns the piece">
+            </div>
+            <div class="row">
+                <span id="designStatus" class="status"></span>
+            </div>
+            <p class="hint">Drag pieces to move them. Corners and edges snap together.
+                Click a piece to select it, then rotate it with the buttons, Q / E, or the mouse wheel.
+                Set how far each rotation turns with the slider or the box above it.
+                The parallelogram can only rotate, not flip, because the real piece can't be turned over.</p>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head">
+                <h2>2. Run it in the sim</h2>
+                <div class="row">
+                    <button id="run" type="button" class="primary">Run in sim</button>
+                    <label class="check"><input type="checkbox" id="chain" checked> Start from the last result</label>
+                </div>
+            </div>
+            <canvas id="sim"></canvas>
+            <div class="row">
+                <button id="play" type="button" disabled>Play</button>
+                <input id="scrub" type="range" min="0" max="0" value="0" disabled>
+                <select id="speed" title="Playback speed">
+                    <option value="1">1×</option>
+                    <option value="4">4×</option>
+                    <option value="10" selected>10×</option>
+                    <option value="25">25×</option>
+                </select>
+            </div>
+            <div class="row">
+                <span id="phase" class="phase">The sim's start layout</span>
+                <span id="clock" class="status"></span>
+            </div>
+            <p id="simStatus" class="status"></p>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>
