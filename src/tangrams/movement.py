@@ -6,7 +6,8 @@ import jax.numpy as jnp
 from dataclasses import dataclass
 
 from tangrams.sim import Sim, State, Action
-from tangrams.sim.polygon import polygon_out_of_bounds, get_polygon_edges, convex_polygon_intersect
+from tangrams.sim.polygon import polygon_out_of_bounds, get_polygon_edges, convex_polygon_intersect, \
+    convex_polygon_within
 
 # Moves the pieces between the assembled square and a "spread out" layout.
 #
@@ -43,7 +44,7 @@ class MovementPlanner:
         max_out_step: float = 0.01, # step size (units) when searching how far out a `max_out` piece fits
         max_out_tilt_step: float = 5.0, # angle step (degrees) when tilting a blocked piece's direction
         wall_margin: float = 0.05, # gap (units) `max_out` pieces keep from the bounds
-        piece_margin: float = 0.0, # gap (units) `max_out` pieces keep from the piece that stopped them
+        piece_margin: float = 0.0, # gap (units) `max_out` pieces keep from every other piece
     ):
         self.sim = sim
         self.spread = spread
@@ -117,33 +118,35 @@ class MovementPlanner:
 
     def _walk_out(self, state: State, layout: np.ndarray, i: int, dir: np.ndarray) -> tuple[np.ndarray, bool]:
         """Steps piece `i` from its assembled position along `dir` until it would overlap another piece in `layout`
-            or go within `wall_margin` of the bounds. Returns its last valid spot and whether the wall stopped it.
-        If another piece stopped it, it backs off by `piece_margin` (but never past its assembled position)."""
+            or go within `wall_margin` of the bounds. Returns its last spot along the way that's at least `piece_margin`
+            from every other piece (or its assembled position if none was), and whether the wall stopped it."""
         home = np.asarray(state.pos)[i]
         last = home
         trial = layout.copy()
-        back_off = int(np.ceil(self.piece_margin / self.max_out_step))
 
         for n in range(int(np.ceil(2 * np.max(np.abs(self.sim.settings.bounds)) / self.max_out_step))):
             trial[i] = home + n * self.max_out_step * dir
-            out_of_bounds, collided = np.asarray(self._blocked(state, jnp.asarray(trial), i))
+            out_of_bounds, collided, crowded = np.asarray(self._blocked(state, jnp.asarray(trial), i))
             if out_of_bounds:
                 return last, True
             if collided:
-                return home + max(n - 1 - back_off, 0) * self.max_out_step * dir, False
-            last = trial[i].copy()
+                return last, False
+            if not crowded:
+                last = trial[i].copy()
         return last, False
 
     def _blocked_impl(self, state: State, targets: jax.Array, i: int) -> jax.Array:
-        """(piece `i` within `wall_margin` of the bounds, piece `i` overlaps another piece) for layout `targets`."""
+        """(piece `i` within `wall_margin` of the bounds, piece `i` overlaps another piece, piece `i` is within
+            `piece_margin` of another piece) for layout `targets`."""
         bounds = self.sim.settings.bounds + np.array(((self.wall_margin,), (-self.wall_margin,))) # shrink min & max
         shape_i = jax.tree.map(lambda x: x[i], self.sim.SHAPES)
         out_of_bounds = polygon_out_of_bounds(targets[i], state.ang[i], shape_i, bounds)
 
         shape_edges = jax.vmap(get_polygon_edges)(self.sim.SHAPES, state.ang, targets)
+        others = jnp.arange(len(targets)) != i
         colls = jax.vmap(convex_polygon_intersect, in_axes=(None, 0))(shape_edges[i], shape_edges)
-        collided = jnp.any(colls & (jnp.arange(len(targets)) != i))
-        return jnp.stack((out_of_bounds, collided))
+        near = jax.vmap(convex_polygon_within, in_axes=(None, 0, None))(shape_edges[i], shape_edges, self.piece_margin)
+        return jnp.stack((out_of_bounds, jnp.any(colls & others), jnp.any((colls | near) & others)))
 
     def plan_spread(self, state: State) -> Plan:
         """Plan for moving the (assembled) pieces outward, outer ring first."""
