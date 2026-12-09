@@ -41,10 +41,10 @@ threading.Thread(target=run_server, daemon=True).start()
 
 positionator = Positionator()
 
-starting_pos = None
+p2d_starting = None
 MOVE = np.array([12, 12])
 ROT = np.pi/2
-POWER = 0.2
+POWER = 0.4
 
 pygame.init()
 window = pygame.display.set_mode((100,100))
@@ -75,11 +75,11 @@ while not done:
     # if keys[pygame.K_d]:
     #     direction[1] += 1
 
-    # rot = 0
+    # rotation_dir = 0
     # if keys[pygame.K_j]:
-    #     rot += 0.1
+    #     rotation_dir += 0.1
     # if keys[pygame.K_k]:
-    #     rot -= 0.1
+    #     rotation_dir -= 0.1
 
     # ## CV CONTROL
 
@@ -87,38 +87,42 @@ while not done:
 
     pose = positionator.get_positions()
 
-    print("Time APRILTAG:", time.monotonic() - start_time)
+    # print("Time CV:", time.monotonic() - start_time)
 
     if pose is None:
         direction = np.array((0, 0))
-        rot = 0
+        rotation_dir = 0
     else:
-        pos, bot_rotation_matrix = pose
+        p_WR, R_WR = pose
 
-        if starting_pos is None:
-            starting_pos = pos[:2]
+        if p2d_starting is None:
+            p2d_starting = p_WR[:2]
 
-        pos = pos[:2] - starting_pos
-        print("Position:", pos)
+        p_WR = p_WR[:2] - p2d_starting
+        print("Position:", p_WR)
 
-        direction = MOVE - pos
+        direction = MOVE - p_WR
         direction /= np.linalg.norm(direction)
         direction *= 1
 
         print("Direction Relative to the Ground:", direction)
-        direction = bot_rotation_matrix @ np.array((*direction, 0))
+        direction = R_WR @ np.array((*direction, 0))
         print("Direction Relative to the Robot:", direction)
 
         direction = direction[:2]
         direction[1] *= -1
 
-        bot_rotation = np.acos(bot_rotation_matrix[0, 0])
+        if np.linalg.norm(direction) < 0.2:
+            direction = np.array((0, 0))
 
-        rot = ROT - bot_rotation
+        bot_angle = np.acos(R_WR[0, 0])
+
+        rotation_dir = ROT - bot_angle
+        rotation_dir /= np.linalg.norm(rotation_dir)
 
     ##
 
-    wheel_speeds = get_wheel_speeds(direction, rot)
+    wheel_speeds = get_wheel_speeds(direction, rotation_dir)
 
     # ensure power never exceeds max of 1 for each wheel
     wheel_powers = wheel_speeds
@@ -127,9 +131,9 @@ while not done:
         wheel_powers /= max_wheel_speed
     wheel_powers *= POWER
 
-    print("Wheel Powers", wheel_powers)
+    # print("Wheel Powers", wheel_powers)
 
-    print("Time:", time.monotonic() - start_time)
+    # print("Time:", time.monotonic() - start_time)
 
     if 'smalltriangle1' in robot_connections:
         send_action = robot_connections['smalltriangle1'].send_action(wheel_powers.tolist())
