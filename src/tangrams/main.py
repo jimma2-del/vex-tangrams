@@ -44,7 +44,7 @@ positionator = Positionator()
 p2d_starting = None
 MOVE = np.array([12, 12])
 ROT = np.pi/2
-POWER = 0.4
+POWER = 0.3
 
 pygame.init()
 window = pygame.display.set_mode((100,100))
@@ -102,27 +102,30 @@ while not done:
         print("Position:", p_WR)
 
         direction = MOVE - p_WR
-        direction /= np.linalg.norm(direction)
-        direction *= 1
+
+        if np.linalg.norm(direction) < 3:
+            direction = np.array((0, 0))
+        else:
+            direction /= np.linalg.norm(direction)
 
         print("Direction Relative to the Ground:", direction)
         direction = R_WR @ np.array((*direction, 0))
         print("Direction Relative to the Robot:", direction)
 
         direction = direction[:2]
+        # direction[0] *= -1
         direction[1] *= -1
-
-        if np.linalg.norm(direction) < 0.2:
-            direction = np.array((0, 0))
 
         bot_angle = np.acos(R_WR[0, 0])
 
         rotation_dir = ROT - bot_angle
         rotation_dir /= np.linalg.norm(rotation_dir)
 
+        # rotation_dir = 0
+
     ##
 
-    wheel_speeds = get_wheel_speeds(direction, rotation_dir)
+    wheel_speeds = get_wheel_speeds(direction, rotation_dir * 0.1)
 
     # ensure power never exceeds max of 1 for each wheel
     wheel_powers = wheel_speeds
