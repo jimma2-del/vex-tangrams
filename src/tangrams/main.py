@@ -11,13 +11,14 @@ import uvicorn
 import pygame
 
 import numpy as np
+from spatialmath import SE2, Twist2
 
 from tangrams.dashboard import dashboard_router
 from tangrams.robots import robots_router, robot_connections
 
 from tangrams.wheel_controller import get_wheel_speeds
 
-from tangrams.cv import Positionator
+from tangrams.cv import ApriltagDetector
 
 app = FastAPI()
 
@@ -39,11 +40,9 @@ def run_server():
 
 threading.Thread(target=run_server, daemon=True).start()
 
-positionator = Positionator()
+detector = ApriltagDetector(imshow_window="Camera")
 
-p2d_starting = None
-MOVE = np.array([12, 12])
-ROT = np.pi/2
+T_WDest = SE2(12, 12, np.pi/2)
 POWER = 0.3
 
 pygame.init()
@@ -63,69 +62,69 @@ while not done:
         
     # keys = pygame.key.get_pressed()
 
-    # direction = [ 0, 0 ]
+    # t_move_R = np.zeros(2)
 
+    # if keys[pygame.K_w]:
+    #     t_move_R[0] += 1
     # if keys[pygame.K_s]:
-    #     direction[0] += 1
-    # if keys[pygame.K_f]:
-    #     direction[0] -= 1
+    #     t_move_R[0] -= 1
     
-    # if keys[pygame.K_e]:
-    #     direction[1] -= 1
     # if keys[pygame.K_d]:
-    #     direction[1] += 1
+    #     t_move_R[1] -= 1
+    # if keys[pygame.K_a]:
+    #     t_move_R[1] += 1
 
-    # rotation_dir = 0
-    # if keys[pygame.K_j]:
-    #     rotation_dir += 0.1
+    # theta_move = 0
     # if keys[pygame.K_k]:
-    #     rotation_dir -= 0.1
+    #     theta_move -= 1
+    # if keys[pygame.K_j]:
+    #     theta_move += 1
 
     # ## CV CONTROL
 
     start_time = time.monotonic()
 
-    pose = positionator.get_positions()
+    T_WRs = detector.get_poses()
+
+    T_WR = T_WRs.get("smalltriangle1")
 
     # print("Time CV:", time.monotonic() - start_time)
 
-    if pose is None:
+    if T_WR is None:
         direction = np.array((0, 0))
         rotation_dir = 0
     else:
-        p_WR, R_WR = pose
+        print("Position:", T_WR.t)
+        t_RDest_W = T_WDest.t - T_WR.t
 
-        if p2d_starting is None:
-            p2d_starting = p_WR[:2]
-
-        p_WR = p_WR[:2] - p2d_starting
-        print("Position:", p_WR)
-
-        direction = MOVE - p_WR
-
-        if np.linalg.norm(direction) < 3:
-            direction = np.array((0, 0))
+        if np.linalg.norm(t_RDest_W) < 3:
+            t_move_W = np.array((0, 0))
         else:
-            direction /= np.linalg.norm(direction)
+            t_move_W /= np.linalg.norm(t_RDest_W)
 
-        print("Direction Relative to the Ground:", direction)
-        direction = R_WR @ np.array((*direction, 0))
-        print("Direction Relative to the Robot:", direction)
+        print("Direction Relative to the Ground:", t_move_W)
+        t_move_R = T_WR.R @ t_move_W
+        print("Direction Relative to the Robot:", t_move_R)
 
-        direction = direction[:2]
-        # direction[0] *= -1
-        direction[1] *= -1
+        # t_move_R[0] *= -1
+        t_move_R[1] *= -1
 
-        bot_angle = np.acos(R_WR[0, 0])
+        theta_RDest = T_WDest.theta() - T_WR.theta()
 
-        rotation_dir = ROT - bot_angle
-        rotation_dir /= np.linalg.norm(rotation_dir)
+        if np.linalg.norm(theta_RDest) < 0.2:
+            theta_move = 0
+        else:
+            theta_move /= np.linalg.norm(theta_RDest)
 
-        # rotation_dir = 0
+        # theta_move = 0
 
     ##
 
-    wheel_speeds = get_wheel_speeds(direction, rotation_dir * 0.1)
+    v_WRo_R = t_move_R
+    w_WR = theta_move * 0.1
+    V_WR_R = Twist2(v_WRo_R, w_WR)
+
+    wheel_speeds = get_wheel_speeds(V_WR_R)
 
     # ensure power never exceeds max of 1 for each wheel
     wheel_powers = wheel_speeds

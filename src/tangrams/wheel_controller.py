@@ -1,61 +1,21 @@
-## Alan Connor's Code (adapted slightly) ##
-## Two Functions to find power and direction for each motor ##
-
 import numpy as np
+from spatialmath import Twist2
 
-import sys
+# robot frame R: +x forwards, +y left, +z up
+# wheel frame K: +x is rolling direction, +y left, +z up
 
-WHEEL_COUNT = 3
+theta_RKs = np.radians((-90, 30, 150))  # 0 degrees forward (+x), CCW toward left (+y)
+t_Kxs_R = np.stack((np.cos(theta_RKs), np.sin(theta_RKs)), axis=1) # shape (n_wheels=3, n_dims=2)
 
-#vector projection function
-def proj_of_u_on_v(u,v):
-  v_norm = np.sqrt(sum(v**2))
-  proj = (np.dot(u, v)/v_norm**2)*v
-  return(proj)
+dist_RoKs = np.array((5, 7, 7)) # wheel distances from robot center
 
+J_wheels = np.hstack((t_Kxs_R, dist_RoKs[:, None]))
+    # Jacobian mapping robot-frame velocity twist -> linear wheel speeds
 
-#Function to calculate the power for each motor
-def calcPower(Desired_Direction):
+WHEEL_RADIUS = 1
 
-  wheels_orientation = np.array([[1, 0],
-                                 [1/2, -np.sqrt(3)/2],
-                                 [1/2, np.sqrt(3)/2]])
+# model power -> speed as linear with a deadzone near 0?
 
 
-  wheel_power_vectors = np.zeros_like(wheels_orientation)
-
-  for i in range(WHEEL_COUNT):
-    v = np.array([wheels_orientation[i][0],wheels_orientation[i][1]])
-    proj = proj_of_u_on_v(Desired_Direction,v)
-    wheel_power_vectors[i][0] = proj[0]/3
-    wheel_power_vectors[i][1] = proj[1]/3
-
-
-  wheel_power = np.zeros((WHEEL_COUNT,1))
-
-  for i in range(WHEEL_COUNT):
-    if wheels_orientation[i][0] != 0:
-      wheel_power[i] = wheel_power_vectors[i][0]/wheels_orientation[i][0]
-    else:
-      wheel_power[i] = wheel_power_vectors[i][1]/wheels_orientation[i][1]
-
-
-  return(2*wheel_power)
-
-WHEEL_DIRS =  np.array([
-    [1, 0],
-    [1/2, -np.sqrt(3)/2],
-    [1/2, np.sqrt(3)/2]
-]) # shape (n_wheels=3, n_dims=2)
-
-WHEEL_DISTS = np.array((5, -7, -7)) # INCHES
-  # dist from center; positive if facing CCW, negative if facing CW
-
-WHEEL_SPEEDS_MATRIX = np.hstack((WHEEL_DIRS, WHEEL_DISTS[:, None]))
-print(WHEEL_SPEEDS_MATRIX)
-
-def get_wheel_speeds(dir, rot):
-    x = np.append(dir, rot)
-    speeds = WHEEL_SPEEDS_MATRIX @ x
-    # print(x, speeds)
-    return speeds
+def get_wheel_speeds(V_WR_R: Twist2):
+    return J_wheels @ V_WR_R.S
