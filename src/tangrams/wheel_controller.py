@@ -12,10 +12,31 @@ dist_RoKs = np.array((5, 7, 7)) # wheel distances from robot center
 J_wheels = np.hstack((t_Kxs_R, dist_RoKs[:, None]))
     # Jacobian mapping robot-frame velocity twist -> linear wheel speeds
 
-WHEEL_RADIUS = 1
-
-# model power -> speed as linear with a deadzone near 0?
-
-
-def get_wheel_speeds(V_WR_R: Twist2):
+def velocity_to_wheel_speeds(V_WR_R: Twist2):
     return J_wheels @ V_WR_R.S
+
+VOLTAGE = 12
+Ks = 0.2
+Kv = 3.0
+Ka = 0
+
+def wheel_speeds_to_powers(wheel_speeds):
+    # TODO feedforward
+
+    # for now, just scale max to POWER
+    POWER = 0.3
+
+    wheel_powers = np.array(wheel_speeds, dtype=float, copy=True)
+
+    max_wheel_speed = np.max(np.abs(wheel_powers))
+    if max_wheel_speed != 0:
+        wheel_powers /= max_wheel_speed
+
+    wheel_powers *= POWER
+
+    return wheel_powers
+
+
+
+def velocity_to_wheel_powers(V_WR_R: Twist2):
+    return wheel_speeds_to_powers(velocity_to_wheel_speeds(V_WR_R))
